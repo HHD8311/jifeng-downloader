@@ -20,6 +20,30 @@ except Exception as _e:  # noqa: BLE001  打包环境里 DLL 缺失等情况也�
 else:
     LT_ERROR = ""
 
+# 公共 tracker：磁力链没带 tr= 时补上，绕开被阻断的 DHT
+DEFAULT_TRACKERS = [
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.tracker.cl:1337/announce",
+    "udp://tracker.openbittorrent.com:6969/announce",
+    "http://tracker.openbittorrent.com:80/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "https://tracker.tamersunion.org:443/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.moeking.me:6969/announce",
+    "udp://explodie.org:6969/announce",
+]
+
+# DHT 引导节点（libtorrent 2.x 用 dht_bootstrap_nodes 设置项，不再调 add_dht_node）
+DHT_ROUTERS = [
+    "router.bittorrent.com",
+    "dht.transmissionbt.com",
+    "router.utorrent.com",
+    "dht.aelitis.com",
+    "router.bitcomet.com",
+    "dht.libtorrent.org",
+]
+
 
 def _state_text(st) -> str:
     try:
@@ -81,13 +105,10 @@ class BtService:
                     "checking_mem_usage": 256,
                     "allow_multiple_connections_per_ip": True,
                 }
-                self._ses = lt.session(settings)
                 if self.cfg.bt_dht:
-                    try:
-                        self._ses.add_dht_node(("router.bittorrent.com", 6881))
-                        self._ses.add_dht_node(("dht.transmissionbt.com", 6881))
-                    except (RuntimeError, AttributeError):
-                        pass
+                    settings["dht_bootstrap_nodes"] = ",".join(
+                        f"{h}:6881" for h in DHT_ROUTERS)
+                self._ses = lt.session(settings)
             return self._ses
 
     def apply_limits(self) -> None:
@@ -125,6 +146,10 @@ class BtService:
             name = params.name or ""
             if name and not task.filename:
                 task.filename = name
+            # 磁力链没自带 tracker 时补公共 tracker，避免只靠被阻断的 DHT
+            if not list(params.trackers):
+                trackers = [t.strip() for t in (self.cfg.bt_trackers or []) if t.strip()]
+                params.trackers = trackers or DEFAULT_TRACKERS
         else:
             path = url
             if url.lower().startswith("http"):
@@ -193,8 +218,15 @@ class BtService:
             except RuntimeError:
                 continue
             if not st.has_metadata:
+                # 磁力链：还在等种子信息（peers 为 0 说明一个节点都没连上）
                 task.total_conn = int(getattr(st, "num_peers", 0) or 0)
+                task.speed = 0.0
+                task.upload_speed = 0.0
+                if task.status is not Status.METADATA:
+                    task.status = Status.METADATA
                 continue
+            if task.status is Status.METADATA:
+                task.status = Status.DOWNLOADING
             try:
                 total = int(st.total_wanted)
             except AttributeError:
