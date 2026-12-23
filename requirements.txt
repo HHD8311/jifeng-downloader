@@ -1,0 +1,10 @@
+# 运行依赖
+PySide6-Essentials>=6.6      # 桌面界面
+urllib3>=2.0                 # 多连接下载的 HTTP 客户端与连接池
+certifi                      # HTTPS 证书
+
+# BT / 磁力支持（不装则只能下 HTTP/HTTPS，装了就全支持）
+libtorrent>=2.0.9
+
+# 仅打包 exe 时需要
+pyinstaller>=6.0
