@@ -179,20 +179,20 @@ class MainWindow(QMainWindow):
         self.slow_label.setWordWrap(True)
         sb.addWidget(self.slow_label, 1)
         self._slow_task_id = ""
-        b_relay = QPushButton("交给豆包接力")
-        b_relay.setObjectName("Accent")
-        b_relay.setFixedWidth(112)
-        b_relay.setToolTip("复制链接和说明，粘到豆包对话里即可让我先下载好再回传给你")
-        b_relay.clicked.connect(self._slow_relay)
-        b_mirror = QPushButton("试试镜像加速")
-        b_mirror.setFixedWidth(104)
-        b_mirror.setToolTip("并发测速所有加速前缀，挑最快的换源续传")
-        b_mirror.clicked.connect(lambda: self._accelerate(self._slow_task_id))
+        self.btn_slow_relay = QPushButton("交给豆包接力")
+        self.btn_slow_relay.setObjectName("Accent")
+        self.btn_slow_relay.setFixedWidth(112)
+        self.btn_slow_relay.setToolTip("复制链接和说明，粘到豆包对话里即可让我先下载好再回传给你")
+        self.btn_slow_relay.clicked.connect(self._slow_relay)
+        self.btn_slow_mirror = QPushButton("试试镜像加速")
+        self.btn_slow_mirror.setFixedWidth(104)
+        self.btn_slow_mirror.setToolTip("并发测速所有加速前缀，挑最快的换源续传")
+        self.btn_slow_mirror.clicked.connect(lambda: self._accelerate(self._slow_task_id))
         b_ignore = QPushButton("忽略")
         b_ignore.setFixedWidth(64)
         b_ignore.clicked.connect(lambda: self.slow_bar.setVisible(False))
-        sb.addWidget(b_relay)
-        sb.addWidget(b_mirror)
+        sb.addWidget(self.btn_slow_relay)
+        sb.addWidget(self.btn_slow_mirror)
         sb.addWidget(b_ignore)
         self.slow_bar.setVisible(False)
         root.addWidget(self.slow_bar)
@@ -296,11 +296,21 @@ class MainWindow(QMainWindow):
         if not self.cfg.slow_alert:
             return
         self._slow_task_id = task.id
+        is_bt = task.kind in ("bt", "torrent")
+        # 镜像加速和接力只对 HTTP 直链有意义
+        self.btn_slow_relay.setVisible(not is_bt)
+        self.btn_slow_mirror.setVisible(not is_bt)
         self.slow_bar.setVisible(True)
         self._refresh_hint()
 
     def _hint_reason(self, task: DownloadTask) -> str:
         """按任务当前真实状态给原因，避免提示内容和实际速度对不上。"""
+        if task.kind in ("bt", "torrent"):
+            if task.status is Status.METADATA:
+                waited = int(time.time() - task._slow_since) if task._slow_since else 0
+                return (f"等了 {waited} 秒还没拿到种子信息，当前只连上 {task.total_conn} 个节点"
+                        f"（磁力链靠 DHT 找节点，不少网络会把它挡掉）")
+            return f"节点只有 {task.total_conn} 个，速度上不去"
         if task.status is Status.ERROR:
             low = (task.error or "").lower()
             if "timed out" in low or "timeout" in low:
@@ -326,11 +336,19 @@ class MainWindow(QMainWindow):
             self.slow_bar.setVisible(False)
             return
         limit = max(64, int(self.cfg.slow_alert_kbps)) * 1024
-        if task.status is Status.DOWNLOADING and task.speed >= limit:
+        if task.kind in ("bt", "torrent"):
+            # BT 拿到种子信息并开始有流量后就不提示了
+            if task.status is Status.DOWNLOADING and task.speed > 0:
+                self.slow_bar.setVisible(False)
+                return
+        elif task.status is Status.DOWNLOADING and task.speed >= limit:
             self.slow_bar.setVisible(False)
             return
-        self.slow_label.setText(f"「{task.display_name}」{self._hint_reason(task)}。　"
-                                f"可「交给豆包接力」（我先下好再给直链）或「试试镜像加速」。")
+        if task.kind in ("bt", "torrent"):
+            tail = ("建议换个种子／磁力链，或改用 HTTP 直链——把资源名发我，我帮你找能直连的源。")
+        else:
+            tail = "可「交给豆包接力」（我先下好再给直链）或「试试镜像加速」。"
+        self.slow_label.setText(f"「{task.display_name}」{self._hint_reason(task)}。　{tail}")
 
     def _on_slow(self, task: DownloadTask) -> None:
         if task.slow:
@@ -509,6 +527,19 @@ class MainWindow(QMainWindow):
         dlg = NewTaskDialog(self.cfg, self, preset if isinstance(preset, str) else "")
         if dlg.exec() != NewTaskDialog.DialogCode.Accepted:
             return
+        ed2k = [u for u in dlg.result_urls if u.lower().startswith("ed2k://")]
+        if ed2k:
+            dlg.result_urls = [u for u in dlg.result_urls
+                               if not u.lower().startswith("ed2k://")]
+            QMessageBox.information(
+                self, "eD2k 链接暂不支持",
+                f"这次有 {len(ed2k)} 条 eD2k（电驴）链接不会下载：本版没有实现 eD2k 协议，"
+                "硬加进来只会一直停着。\n\n"
+                "可以这样处理：\n"
+                "· 换成同一资源的 HTTP/HTTPS 直链或 BT／磁力链接\n"
+                "· 用 eMule 之类的客户端下载 eD2k\n"
+                "· 把资源名发给我，我帮你找能直连的源\n\n"
+                "（同批次里的其他链接会照常添加）")
         added = 0
         for url in dlg.result_urls:
             t = self.manager.add_url(url, save_dir=dlg.result_dir,
