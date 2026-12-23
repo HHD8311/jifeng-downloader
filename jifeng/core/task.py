@@ -15,6 +15,7 @@ from .utils import sanitize_filename
 class Status(str, Enum):
     WAITING = "等待中"
     CONNECTING = "连接中"
+    METADATA = "获取种子信息"
     DOWNLOADING = "下载中"
     PAUSED = "已暂停"
     DONE = "已完成"
@@ -23,7 +24,7 @@ class Status(str, Enum):
     REMOVED = "已删除"
 
 
-ACTIVE = {Status.CONNECTING, Status.DOWNLOADING, Status.SEEDING}
+ACTIVE = {Status.CONNECTING, Status.METADATA, Status.DOWNLOADING, Status.SEEDING}
 FINISHED = {Status.DONE}
 
 

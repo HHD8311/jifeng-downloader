@@ -47,6 +47,8 @@ class Config:
     bt_dht: bool = True
     bt_upload_limit_kb: int = 0
     bt_sequential: bool = False
+    bt_trackers: list[str] = field(default_factory=list)  # 空 = 用内置公共 tracker
+    bt_meta_timeout: int = 40            # 磁力链等种子信息的容忍秒数，超时给提示
     notify_when_done: bool = True
 
     # ---------- 持久化 ----------
