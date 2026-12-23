@@ -9,6 +9,7 @@ import time
 import urllib3
 
 from .task import DownloadTask, Status
+from . import torrent_meta
 
 try:
     import libtorrent as lt
@@ -142,14 +143,41 @@ class BtService:
         ses = self.session
         url = task.url
         if url.lower().startswith("magnet:"):
-            params = lt.parse_magnet_uri(url)
-            name = params.name or ""
-            if name and not task.filename:
-                task.filename = name
-            # 磁力链没自带 tracker 时补公共 tracker，避免只靠被阻断的 DHT
-            if not list(params.trackers):
-                trackers = [t.strip() for t in (self.cfg.bt_trackers or []) if t.strip()]
-                params.trackers = trackers or DEFAULT_TRACKERS
+            trackers = [t.strip() for t in (self.cfg.bt_trackers or []) if t.strip()]
+            trackers = trackers or DEFAULT_TRACKERS
+            params = None
+            # 兜底通道：DHT 被挡时直接按 infohash 向公共缓存取种子，拿到就不用等
+            if getattr(self.cfg, "bt_meta_relay", True):
+                data, why = torrent_meta.fetch(
+                    url, trackers,
+                    timeout=float(getattr(self.cfg, "bt_meta_relay_timeout", 8.0)),
+                    proxy=self.cfg.proxy)
+                if data:
+                    fd, path = tempfile.mkstemp(suffix=".torrent")
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    try:
+                        ti = lt.torrent_info(path)
+                        params = lt.add_torrent_params()
+                        params.ti = ti
+                        task.final_url = path
+                        task.error = ""
+                        if not task.filename:
+                            task.filename = ti.name()
+                    except Exception:  # noqa: BLE001
+                        params = None
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+            if params is None:
+                params = lt.parse_magnet_uri(url)
+                name = params.name or ""
+                if name and not task.filename:
+                    task.filename = name
+                # 磁力链没自带 tracker 时补公共 tracker，避免只靠被阻断的 DHT
+                if not list(params.trackers):
+                    params.trackers = trackers
         else:
             path = url
             if url.lower().startswith("http"):
