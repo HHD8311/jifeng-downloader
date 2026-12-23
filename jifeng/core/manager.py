@@ -151,7 +151,7 @@ class DownloadManager:
             task.status = Status.CONNECTING
             try:
                 self.bt.add(task)
-                task.status = Status.DOWNLOADING
+                task.status = Status.METADATA      # 等种子信息，拿到 metadata 后由 poll 改成下载中
             except Exception as e:  # noqa: BLE001
                 task.status = Status.ERROR
                 task.error = str(e)
@@ -290,6 +290,21 @@ class DownloadManager:
             return
         limit = max(64, int(getattr(self.cfg, "slow_alert_kbps", 800))) * 1024
         for t in list(self.tasks):
+            # BT / 磁力：卡在"获取种子信息"就是没连上任何节点（多半 DHT 被阻断）
+            if t.kind in ("bt", "torrent"):
+                if t.status is Status.METADATA:
+                    if t._slow_since <= 0:
+                        t._slow_since = now
+                    elif not t.slow and now - t._slow_since >= max(
+                            5, int(getattr(self.cfg, "bt_meta_timeout", 40))):
+                        t.slow = True
+                        t.error = ("已等待 %d 秒仍没拿到种子信息：当前 %d 个节点。"
+                                   % (int(now - t._slow_since), t.total_conn))
+                        self._emit("stall", t)
+                else:
+                    t.slow = False
+                    t._slow_since = 0.0
+                continue
             if t.kind != "http":
                 continue
             # 连了很久还一个字节都没下来 → 当作“卡住/连不上”
